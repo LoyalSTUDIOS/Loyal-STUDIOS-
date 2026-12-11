@@ -1,5 +1,5 @@
 /* ═══ LOYAL STUDIOS — DATA ═══ */
-const WA_NUM = "59174267395";
+const WA_NUM = "59178758899";
 const TIENDA = "Loyal Studios™";
 
 const BRANDS = [
