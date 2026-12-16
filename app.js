@@ -3,19 +3,32 @@
 // State
 let fB = "all", fG = "all";
 let cur = null, curImg = 0, curSize = null;
-let cart = JSON.parse(localStorage.getItem("ls_cart") || "[]");
-// Migration: drop cart items whose product no longer exists OR whose stored
-// foto URL does not match the current product's first photo (catalog updates)
-cart = cart.filter(it => {
-  const p = (typeof ITEMS !== "undefined") && ITEMS.find(x => x.id === it.id);
-  if (!p) return false;
-  it.foto = p.fotos[0]; // refresh image to current
-  it.nombre = p.nombre;
-  it.precio = p.precio;
-  it.marca = p.marca;
-  return true;
-});
-localStorage.setItem("ls_cart", JSON.stringify(cart));
+// E11: conservar el carrito de E8 por identificador y tomar precios del inventario.
+const $ = id => document.getElementById(id);
+const CART_KEY = "ls_cart_v2";
+const CATALOGO_ERROR = "No pudimos cargar el catálogo. Volvé a intentarlo en unos momentos.";
+let cart = leerCarrito();
+let enviando = false;
+let catalogoEstado = "cargando";
+
+function leerCarrito() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    return Array.isArray(ids) ? [...new Set(ids.filter(id => Number.isSafeInteger(id) && id > 0))] : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function guardarCarrito() {
+  try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (_) {}
+  updateCartUI();
+}
+
+function html(texto) {
+  const entidades = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  return String(texto ?? "").replace(/[&<>"']/g, c => entidades[c]);
+}
 
 // ═══ INTRO ═══
 // El PRIMER reveal lo maneja un <script> inline en index.html para que se
@@ -23,6 +36,11 @@ localStorage.setItem("ls_cart", JSON.stringify(cart));
 // celular). Acá sólo vive la lógica de "repetir intro".
 const INTRO_DURATION = 4700;
 function replayIntro(){
+  // E11: usar la intro seleccionada también al repetir.
+  if (INTRO !== "anterior") {
+    window.introTerminada = reproducirIntroNueva(true);
+    return;
+  }
   const intro = document.getElementById("intro");
   const html = window.__LS_INTRO_HTML;
   if(!intro || !html) return;
@@ -41,7 +59,101 @@ function replayIntro(){
 }
 
 // ═══ ROUTING ═══
-let _homeScrollY = 0;
+// E11: guardar la posición y los filtros de la portada en el historial nativo.
+history.scrollRestoration = "manual";
+let ruta = 0;
+let piezaMostrada = null;
+let restaurarTrasCarga = new URLSearchParams(location.search).has("pieza");
+
+function posicionCatalogo(ancla) {
+  // E11: además de los píxeles, recuerda la prenda que se veía y su distancia al borde superior.
+  const tarjeta = ancla != null ? document.querySelector(`#grid .card-link[href="?pieza=${ancla}"]`)
+    : [...document.querySelectorAll("#grid .card-link")].find(a => a.parentElement.getBoundingClientRect().bottom > 0);
+  const caja = tarjeta?.parentElement.getBoundingClientRect();
+  const id = tarjeta?.getAttribute("href").split("=")[1];
+  return { y: window.scrollY, fG, fB, ancla: id ?? null, desfase: caja ? caja.top : 0 };
+}
+
+function openDetail(id) {
+  const url = new URL(location.href);
+  if (url.searchParams.get("pieza") === String(id)) return;
+  if (!url.searchParams.has("pieza")) {
+    history.replaceState({ catalogo: posicionCatalogo(id) }, "");
+  }
+  url.searchParams.set("pieza", id);
+  history.pushState({
+    catalogo: history.state?.catalogo, fichas: (history.state?.fichas || 0) + 1
+  }, "", url);
+  aplicarRuta();
+}
+
+async function aplicarRuta() {
+  const solicitud = ++ruta;
+  const params = new URLSearchParams(location.search);
+  const pieza = params.get("pieza");
+  mostrarCarrito(params.get("vista") === "carrito");
+  if (pieza !== null) {
+    if (piezaMostrada !== pieza) await cargarDetalle(pieza, solicitud);
+    return;
+  }
+
+  piezaMostrada = null;
+  cur = null;
+  closeLightbox();
+  showPage("home");
+  const posicion = history.state?.catalogo;
+  if (!posicion) return;
+  if (fG !== posicion.fG || fB !== posicion.fB) {
+    ({ fG, fB } = posicion);
+    document.querySelectorAll("[data-g]").forEach(b => b.classList.toggle("on", b.dataset.g === fG));
+    document.querySelectorAll("[data-b]").forEach(b => b.classList.toggle("on", b.dataset.b === fB));
+    render();
+  }
+  // E11: el catálogo puede seguir cargando (recarga, fotos): reintenta hasta que la página tenga altura.
+  // La ficha es una capa encima de la portada: si este documento ya mostró el catálogo, el scroll sigue intacto
+  // y no se toca. Solo tras recargar o entrar directo a una ficha hay que llevar a la persona a su prenda.
+  if (!restaurarTrasCarga) return;
+  restaurarTrasCarga = false;
+  // Se repite unos instantes porque fotos y secciones pueden cambiar de alto después; se detiene si la persona se mueve.
+  // Si la persona (o un enlace) mueve la página a otro lugar, se deja de corregir: nunca se le pelea el scroll.
+  let cuadros = 0, tocado = false, puesto = window.scrollY;
+  const soltar = () => { tocado = true; };
+  ["wheel", "touchstart", "keydown"].forEach(t => addEventListener(t, soltar, { once: true, passive: true }));
+  const ajeno = () => { if (Math.abs(window.scrollY - puesto) > 2) { tocado = true; removeEventListener("scroll", ajeno); } };
+  addEventListener("scroll", ajeno, { passive: true });
+  const destino = () => {
+    const tarjeta = posicion.ancla != null && document.querySelector(`#grid .card-link[href="?pieza=${posicion.ancla}"]`);
+    return tarjeta ? window.scrollY + tarjeta.parentElement.getBoundingClientRect().top - posicion.desfase : posicion.y;
+  };
+  const restaurar = () => {
+    if (solicitud !== ruta || tocado) return;
+    const y = destino();
+    if (Math.abs(window.scrollY - y) > 1) window.scrollTo({ top: y, behavior: "instant" });
+    puesto = window.scrollY;
+    if (cuadros++ < 180) requestAnimationFrame(restaurar);
+    else removeEventListener("scroll", ajeno);
+  };
+  restaurar();
+}
+
+function iniciarRuta() {
+  const url = new URL(location.href);
+  if (url.searchParams.has("pieza") && !history.state?.fichas) {
+    const portada = new URL(url);
+    portada.searchParams.delete("pieza");
+    portada.searchParams.delete("vista");
+    const catalogo = { y: 0, fG, fB };
+    history.replaceState({ catalogo }, "", portada);
+    history.pushState({ catalogo, fichas: 1 }, "", url);
+  }
+  window.addEventListener("popstate", aplicarRuta);
+  window.addEventListener("pagehide", () => {
+    if (!new URLSearchParams(location.search).has("pieza")) {
+      history.replaceState({ ...history.state, catalogo: posicionCatalogo() }, "");
+    }
+  });
+  aplicarRuta();
+}
 
 function showPage(name) {
   // ── Arquitectura OVERLAY (arregla el botón "Volver" de raíz) ──
@@ -62,7 +174,8 @@ function showPage(name) {
 }
 
 function goHome() {
-  showPage("home");
+  if (history.state?.fichas) history.go(-history.state.fichas - Number(Boolean(history.state.desdeCarrito)));
+  else showPage("home");
 }
 
 function scrollCatalog() {
@@ -130,7 +243,10 @@ function retryImg(img) {
   if (n > 3) return;
   img.dataset.try = n;
   const base = img.src.split("?")[0];
-  setTimeout(() => { img.src = base + "?r=" + n; }, 400 * n);
+  setTimeout(() => {
+    // E11: un reintento de la ficha anterior no debe restaurar una foto obsoleta.
+    if (img.getAttribute("src") && img.src.split("?")[0] === base) img.src = base + "?r=" + n;
+  }, 400 * n);
 }
 
 // La grilla usa una miniatura liviana (-thumb) para que cargue rápido en
@@ -142,25 +258,36 @@ function cardImgFallback(img, fullSrc) {
   retryImg(img);
 }
 
+// E11: mantener el clic de la tarjeta y permitir abrir su enlace individual.
+function abrirEnlace(evento, id) {
+  if (evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
+  evento.preventDefault();
+  openDetail(id);
+}
+
 function cardHTML(p, i) {
   const pct = discPct(p);
+  const foto = p.fotos[0];
   return `
-    <article class="card" style="--i:${i || 0}" onclick="openDetail(${p.id})">
+    <article class="card" style="--i:${i || 0}">
+      <a class="card-link" href="?pieza=${p.id}" style="display:contents;color:inherit;text-decoration:none"
+         onclick="abrirEnlace(event,${p.id})">
       <div class="card-img">
-        <img src="${thumbOf(p.fotos[0])}" alt="${p.nombre}" decoding="async" onerror="cardImgFallback(this,'${p.fotos[0]}')">
+        ${foto ? `<img src="${html(thumbOf(foto))}" alt="${html(p.nombre)}" decoding="async" onerror="cardImgFallback(this,'${html(foto)}')">` : ""}
         ${badge(p.badge)}
         ${pct ? `<div class="card-off">−${pct}%</div>` : ""}
         <div class="card-uid">${uidOf(p)}</div>
         <div class="card-cta">Ver producto →</div>
       </div>
       <div class="card-body">
-        <div class="card-brand">${p.marca}</div>
-        <div class="card-name">${p.nombre}</div>
+        <div class="card-brand">${html(p.marca)}</div>
+        <div class="card-name">${html(p.nombre)}</div>
         <div class="card-foot">
-          <span class="card-price${p.precio_antes ? " on-sale" : ""}">${p.precio}${p.precio_antes ? `<span class="price-was">${p.precio_antes}</span>` : ""}</span>
-          <span class="card-gen">${p.genero}</span>
+          <span class="card-price${p.precio_antes ? " on-sale" : ""}">${html(p.precio)}${p.precio_antes ? `<span class="price-was">${html(p.precio_antes)}</span>` : ""}</span>
+          <span class="card-gen">${html(p.genero)}</span>
         </div>
       </div>
+      </a>
     </article>`;
 }
 
@@ -182,6 +309,11 @@ function render() {
   document.getElementById("dp-banner").classList.toggle("show", fB === "deprimera");
   document.getElementById("catalog").classList.toggle("sold-view", isSold);
 
+  // E11: distinguir un fallo de inventario de un catálogo vacío.
+  if (catalogoEstado === "error") {
+    grid.innerHTML = '<p class="empty" role="status" style="grid-column:1/-1">' + CATALOGO_ERROR + '</p>';
+    return;
+  }
   if (!list.length) {
     grid.innerHTML = `<div class="empty" style="grid-column:1/-1">
       <div class="empty-h">Nada por ahora</div>
@@ -193,15 +325,62 @@ function render() {
 }
 
 // ═══ DETAIL ═══
-function openDetail(id) {
-  cur = ITEMS.find(p => p.id === id);
-  if (!cur) return;
+// E11: verificar visibilidad y reutilizar el render y la galería de la ficha original.
+async function cargarDetalle(id, solicitud) {
+  piezaMostrada = null;
+  cur = null;
+  closeLightbox();
+  const estado = $("d-status");
+  $("d-content").style.display = "none";
+  $("d-main").removeAttribute("src");
+  $("d-compra-status").hidden = true;
+  recomendaciones([]);
+  estado.hidden = false;
+  estado.textContent = "Cargando prenda…";
+  showPage("detail");
+
+  try {
+    const respuesta = /^\d+$/.test(id) ? await pedirAPI("piezas/" + id) : null;
+    if (solicitud !== ruta) return;
+    if (!respuesta || [404, 410, 422].includes(respuesta.status)) {
+      estado.textContent = "Esta prenda ya no está disponible";
+      if (ITEMS.some(p => String(p.id) === id)) {
+        actualizarDisponibles(ITEMS.filter(p => String(p.id) !== id));
+      }
+      const vigentes = await cargarCatalogo().catch(() => null);
+      if (solicitud === ruta && vigentes) {
+        actualizarDisponibles(vigentes);
+        recomendaciones(vigentes.filter(p => p.stock && String(p.id) !== id).slice(0, 4));
+      }
+      return;
+    }
+    if (!respuesta.ok) throw new Error("Ficha no disponible");
+    const ficha = await respuesta.json();
+    if (solicitud !== ruta) return;
+    renderDetalle(fichaWeb(ficha));
+    recomendaciones(ficha.recomendaciones.map(fichaWeb));
+    piezaMostrada = id;
+    estado.hidden = true;
+    $("d-content").style.display = "";
+  } catch (_) {
+    if (solicitud === ruta) estado.textContent = "No pudimos cargar la ficha. Volvé a intentarlo.";
+  }
+}
+
+// E11: reutilizar las tarjetas originales para sugerencias del inventario.
+function recomendaciones(fichas) {
+  $("d-related-grid").innerHTML = fichas.map(cardHTML).join("");
+  $("d-related").hidden = fichas.length === 0;
+}
+
+function renderDetalle(pieza) {
+  cur = pieza;
   curImg = 0;
   curSize = null;
 
   // Pixel
   if (typeof fbq === "function") {
-    const price = parseInt(cur.precio.replace(/[^0-9]/g, ""), 10) || 0;
+    const price = (cur.costoCarrito || 0) / 100;
     fbq("track", "ViewContent", {
       content_name: cur.nombre,
       content_ids: [String(cur.id)],
@@ -252,7 +431,7 @@ function openDetail(id) {
     const warn = (cur.notas || []).filter(n => n && n.startsWith("⚠️"));
     const allNotas = [...ns, ...warn];
     if (allNotas.length) {
-      dNotas.innerHTML = allNotas.map(n => `<span class="nota-line">✦ ${n}</span>`).join("");
+      dNotas.innerHTML = allNotas.map(n => `<span class="nota-line">✦ ${html(n)}</span>`).join("");
       dNotas.classList.add("show");
     } else {
       dNotas.classList.remove("show");
@@ -261,7 +440,7 @@ function openDetail(id) {
   }
 
   // Gallery
-  document.getElementById("d-main").src = cur.fotos[0];
+  if (cur.fotos[0]) $("d-main").src = cur.fotos[0];
   const thumbs = document.getElementById("d-thumbs");
   thumbs.innerHTML = cur.fotos.map((f, i) =>
     `<img class="d-thumb${i === 0 ? " on" : ""}" src="${f}" onclick="setImg(${i})" onerror="retryImg(this)" alt="">`
@@ -269,8 +448,8 @@ function openDetail(id) {
 
   // Sizes
   const sz = document.getElementById("d-sizes");
-  sz.innerHTML = cur.tallas.map(t =>
-    `<button class="d-sz" onclick="pickSize('${t}',this)">${t}</button>`
+  sz.innerHTML = cur.tallas.map((t, i) =>
+    `<button class="d-sz" onclick="pickSize(cur.tallas[${i}],this)">${html(t)}</button>`
   ).join("");
 
   // Buy button
@@ -283,7 +462,7 @@ function openDetail(id) {
     buy.classList.remove("agotado");
   }
 
-  showPage("detail");
+  $("d-add-cart").style.display = cur.stock ? "" : "none";
 }
 
 function setImg(i) {
@@ -293,7 +472,7 @@ function setImg(i) {
 }
 
 function navImg(dir) {
-  if (!cur) return;
+  if (!cur?.fotos.length) return;
   curImg = (curImg + dir + cur.fotos.length) % cur.fotos.length;
   setImg(curImg);
 }
@@ -304,54 +483,28 @@ function pickSize(t, btn) {
   btn.classList.add("on");
 }
 
-function buyWA() {
-  if (!cur || !cur.stock) return;
-  if (!curSize && cur.tallas.length) {
-    const sz = document.getElementById("d-sizes");
-    sz.style.animation = "shakeX .4s";
-    setTimeout(() => sz.style.animation = "", 400);
-    return;
-  }
-  if (typeof fbq === "function") {
-    const price = parseInt(cur.precio.replace(/[^0-9]/g, ""), 10) || 0;
-    fbq("track", "InitiateCheckout", {
-      content_name: cur.nombre,
-      content_ids: [String(cur.id)],
-      content_type: "product",
-      value: price, currency: "BOB",
-      num_items: 1,
-      contents: [{ id: String(cur.id), quantity: 1, item_price: price }]
-    });
-  }
-  const msg = encodeURIComponent(
-    `Hola ${TIENDA}, quiero el ${cur.nombre}${curSize ? " (Talla " + curSize + ")" : ""} — ${cur.precio}`
-  );
-  if (typeof ttq !== "undefined") {
-    try {
-      const price = parseInt(cur.precio.replace(/[^0-9]/g, ""), 10) || 0;
-      ttq.track("Contact", { contents: [{ content_id: String(cur.id), content_type: "product", content_name: cur.nombre }], value: price, currency: "BOB" });
-    } catch (_) {}
-  }
-  window.open(`https://wa.me/${WA_NUM}?text=${msg}`, "_blank");
+// E11: conservar el efecto de talla y de agregado con un carrito por pieza.
+function elegirTalla() {
+  if (!cur?.stock) return false;
+  if (curSize || !cur.tallas.length) return true;
+  const sz = $("d-sizes");
+  sz.style.animation = "shakeX .4s";
+  setTimeout(() => sz.style.animation = "", 400);
+  return false;
 }
 
 function addToCart() {
-  if (!cur || !cur.stock) return;
-  if (!curSize && cur.tallas.length) {
-    const sz = document.getElementById("d-sizes");
-    sz.style.animation = "shakeX .4s";
-    setTimeout(() => sz.style.animation = "", 400);
+  if (!cur?.stock || cart.includes(cur.id) || !elegirTalla()) return;
+  if (cart.length >= 30) {
+    openCart();
+    avisoCarrito("Podés pedir hasta 30 prendas a la vez.");
     return;
   }
-  cart.push({
-    id: cur.id, nombre: cur.nombre, precio: cur.precio,
-    talla: curSize, foto: cur.fotos[0], marca: cur.marca
-  });
-  localStorage.setItem("ls_cart", JSON.stringify(cart));
-  updateCartUI();
+  cart.push(cur.id);
+  guardarCarrito();
 
   if (typeof fbq === "function") {
-    const price = parseInt(cur.precio.replace(/[^0-9]/g, ""), 10) || 0;
+    const price = cur.costoCarrito / 100;
     fbq("track", "AddToCart", {
       content_name: cur.nombre,
       content_ids: [String(cur.id)],
@@ -370,88 +523,162 @@ function addToCart() {
   }, 1600);
 }
 
-// ═══ CART ═══
-function updateCartUI() {
-  const fab = document.querySelector(".cart-fab");
-  if (fab) fab.classList.toggle("has-items", cart.length > 0);
-
-  const badge = document.getElementById("cart-badge");
-  badge.textContent = cart.length;
-  badge.classList.toggle("show", cart.length > 0);
-
-  const itemsEl = document.getElementById("cart-items");
-  const emptyEl = document.getElementById("cart-empty");
-  const footerEl = document.getElementById("cart-footer-bar");
-
-  if (!cart.length) {
-    itemsEl.innerHTML = "";
-    itemsEl.appendChild(emptyEl);
-    emptyEl.style.display = "flex";
-    footerEl.style.display = "none";
-    return;
-  }
-
-  emptyEl.style.display = "none";
-  footerEl.style.display = "block";
-  itemsEl.innerHTML = cart.map((it, i) => `
-    <div class="cart-item">
-      <img class="cart-item-img" src="${it.foto}" alt="">
-      <div class="cart-item-info">
-        <div class="cart-item-name">${it.nombre}</div>
-        <div class="cart-item-meta">${it.marca}${it.talla ? " · T " + it.talla : ""}</div>
-        <div class="cart-item-price">${it.precio}</div>
-      </div>
-      <button class="cart-item-remove" onclick="removeFromCart(${i})" aria-label="Quitar">×</button>
-    </div>
-  `).join("");
-
-  const total = cart.reduce((s, it) => s + (parseInt(it.precio.replace(/[^0-9]/g, ""), 10) || 0), 0);
-  document.getElementById("cart-total").textContent = "Bs. " + total;
-}
-
-function removeFromCart(i) {
-  cart.splice(i, 1);
-  localStorage.setItem("ls_cart", JSON.stringify(cart));
-  updateCartUI();
+// E11: poder volver del carrito y conservar el drawer al recargar.
+function mostrarCarrito(abierto) {
+  $("cart-drawer").classList.toggle("open", abierto);
+  $("cart-overlay").classList.toggle("show", abierto);
 }
 
 function openCart() {
-  document.getElementById("cart-drawer").classList.add("open");
-  document.getElementById("cart-overlay").classList.add("show");
+  const url = new URL(location.href);
+  if (url.searchParams.get("vista") === "carrito") return;
+  url.searchParams.set("vista", "carrito");
+  history.pushState({ ...history.state, desdeCarrito: true }, "", url);
+  mostrarCarrito(true);
 }
+
 function closeCart() {
-  document.getElementById("cart-drawer").classList.remove("open");
-  document.getElementById("cart-overlay").classList.remove("show");
+  if (history.state?.desdeCarrito) {
+    history.back();
+    return;
+  }
+  const url = new URL(location.href);
+  url.searchParams.delete("vista");
+  history.replaceState(history.state, "", url);
+  mostrarCarrito(false);
+}
+
+// E11: reutilizar la verificación de E8 y exigir el pedido registrado antes de WhatsApp.
+function prendasCarrito(ids = cart) {
+  const disponibles = new Map(ITEMS.filter(p => p.stock).map(p => [p.id, p]));
+  return ids.map(id => disponibles.get(id)).filter(Boolean);
+}
+
+function totalCarrito(prendas) {
+  return prendas.reduce((total, p) => total + p.costoCarrito, 0);
+}
+
+function avisoCarrito(mensaje = "") {
+  $("cart-status").textContent = mensaje;
+  $("cart-status").hidden = !mensaje;
+}
+
+function updateCartUI() {
+  const prendas = prendasCarrito();
+  document.querySelector(".cart-fab").classList.toggle("has-items", prendas.length > 0);
+  $("cart-badge").textContent = prendas.length;
+  $("cart-badge").classList.toggle("show", prendas.length > 0);
+  $("cart-empty").style.display = prendas.length ? "none" : "flex";
+  $("cart-footer-bar").style.display = prendas.length ? "block" : "none";
+  $("cart-items").querySelectorAll(".cart-item").forEach(it => it.remove());
+  $("cart-items").insertAdjacentHTML("beforeend", prendas.map(p => `
+    <div class="cart-item">
+      <img class="cart-item-img" src="${html(p.fotos[0])}" alt="">
+      <div class="cart-item-info">
+        <div class="cart-item-name">${html(p.nombre)}</div>
+        <div class="cart-item-meta">${html(p.marca)} · T ${html(p.talla)}</div>
+        <div class="cart-item-price">${bolivianos(p.costoCarrito)}</div>
+      </div>
+      <button class="cart-item-remove" onclick="removeFromCart(${p.id})" aria-label="Quitar">×</button>
+    </div>
+  `).join(""));
+  $("cart-total").textContent = bolivianos(totalCarrito(prendas));
+}
+
+function removeFromCart(id) {
+  if (enviando) return;
+  cart = cart.filter(p => p !== id);
+  avisoCarrito();
+  guardarCarrito();
+}
+
+function buyWA() {
+  if (elegirTalla()) enviarWhatsApp([cur.id], $("d-compra-status"));
 }
 
 function cartCheckoutWA() {
-  if (!cart.length) return;
-  const lines = cart.map(it =>
-    `• ${it.nombre}${it.talla ? " (T: " + it.talla + ")" : ""} — ${it.precio}`
-  ).join("\n");
-  const total = cart.reduce((s, it) => s + (parseInt(it.precio.replace(/[^0-9]/g, ""), 10) || 0), 0);
-  const msg = encodeURIComponent(
-    `Hola ${TIENDA}, quiero pedir:\n\n${lines}\n\nTotal: Bs. ${total}`
-  );
-  if (typeof fbq === "function") {
-    fbq("track", "InitiateCheckout", {
-      value: total, currency: "BOB",
-      contents: cart.map(i => ({ id: String(i.id), quantity: 1 })),
-      content_type: "product",
-      num_items: cart.length
+  enviarWhatsApp([...cart]);
+}
+
+function actualizarDisponibles(catalogo) {
+  ITEMS = catalogo;
+  catalogoEstado = "listo";
+  actualizarConteos();
+  const anteriores = cart.length;
+  cart = prendasCarrito().map(p => p.id);
+  guardarCarrito();
+  render();
+  return cart.length !== anteriores;
+}
+
+async function enviarWhatsApp(ids, estado = $("cart-status")) {
+  if (enviando || !ids.length) return;
+  enviando = true;
+  function informar(mensaje = "") {
+    estado.textContent = mensaje;
+    estado.hidden = !mensaje;
+  }
+  const boton = estado.id === "cart-status" ? document.querySelector(".cart-wa-btn") : $("d-buy");
+  boton.disabled = true;
+  informar("Verificando disponibilidad…");
+  try {
+    const antes = new Map(prendasCarrito(ids).map(p => [p.id, p.costoCarrito]));
+    actualizarDisponibles(await cargarCatalogo());
+    const prendas = prendasCarrito(ids);
+    if (prendas.length !== ids.length) {
+      informar("Hay prendas que ya no están disponibles. Revisá tu selección.");
+      return;
+    }
+    if (prendas.some(p => antes.has(p.id) && antes.get(p.id) !== p.costoCarrito)) {
+      informar("Cambió un precio. Revisá el total actualizado antes de enviar.");
+      return;
+    }
+
+    const total = totalCarrito(prendas);
+    const respuesta = await pedirAPI("pedidos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ piezas: ids })
     });
+    if (respuesta.status === 409) {
+      actualizarDisponibles(await cargarCatalogo());
+      informar("No pudimos registrar el pedido. Revisá la disponibilidad e intentá de nuevo.");
+      return;
+    }
+    if (!respuesta.ok) throw new Error("Pedido no registrado");
+    const { codigo, total: totalPedido } = await respuesta.json();
+    if (!codigo || centavos(totalPedido) !== total) {
+      actualizarDisponibles(await cargarCatalogo());
+      informar("El total cambió durante el pedido. Revisá el precio actualizado antes de enviar.");
+      return;
+    }
+    const lineas = prendas.map(p =>
+      `• #${p.id} — ${p.nombre} (Talla ${p.talla}) — ${bolivianos(p.costoCarrito)}`).join("\n");
+    const mensaje = `Hola ${TIENDA}, quiero pedir con el código ${codigo}:\n\n${lineas}\n\nTotal: ${bolivianos(total)}`;
+    const contents = prendas.map(p => ({ id: String(p.id), quantity: 1 }));
+    if (typeof fbq === "function") {
+      fbq("track", "InitiateCheckout", { value: total / 100, currency: "BOB",
+        contents, content_type: "product", num_items: prendas.length });
+    }
+    if (typeof window.ttq?.track === "function") {
+      try {
+        ttq.track("Contact", { value: total / 100, currency: "BOB",
+          contents: contents.map(p => ({ content_id: p.id, quantity: 1, content_type: "product" })) });
+      } catch (_) {}
+    }
+    informar();
+    location.assign(`https://wa.me/${WA_NUM}?text=${encodeURIComponent(mensaje)}`);
+  } catch (_) {
+    informar("No pudimos verificar o registrar el pedido. Volvé a intentarlo.");
+  } finally {
+    enviando = false;
+    boton.disabled = false;
   }
-  if (typeof ttq !== "undefined") {
-    try {
-      ttq.track("Contact", { value: total, currency: "BOB", contents: cart.map(i => ({ content_id: String(i.id), content_type: "product" })) });
-    } catch (_) {}
-  }
-  window.open(`https://wa.me/${WA_NUM}?text=${msg}`, "_blank");
 }
 
 // ═══ LIGHTBOX ═══
 function openLightbox() {
-  if (!cur) return;
+  if (!cur?.fotos.length) return;
   const lb = document.getElementById("gallery-lightbox");
   document.getElementById("lightbox-img").src = cur.fotos[curImg];
   document.getElementById("lightbox-counter").textContent =
@@ -462,7 +689,7 @@ function closeLightbox() {
   document.getElementById("gallery-lightbox").classList.remove("active");
 }
 function lightboxNav(dir) {
-  if (!cur) return;
+  if (!cur?.fotos.length) return;
   curImg = (curImg + dir + cur.fotos.length) % cur.fotos.length;
   setImg(curImg);
   document.getElementById("lightbox-img").src = cur.fotos[curImg];
@@ -700,6 +927,14 @@ function _bootCarouselEarly() {
   buildBrandsCarousel();
 }
 
+// E11: actualizar las cantidades sin reiniciar el carrusel original.
+function actualizarConteos() {
+  for (const tarjeta of _bcCards) {
+    const cantidad = ITEMS.filter(p => p.marca_id === tarjeta.dataset.bid).length;
+    tarjeta.querySelector(".bc-count").textContent = cantidad + " piezas";
+  }
+}
+
 function init() {
   if (!window.__LS_CAROUSEL_BUILT) buildBrandsCarousel();
   render();
@@ -780,20 +1015,34 @@ function initDropVideos() {
 // tarjetas + decodificar imágenes mientras corre la animación pesada de la
 // intro ahoga al iPhone y la congela justo en el logo. Lo construimos recién
 // cuando la intro terminó (el hero se ve primero; el catálogo está más abajo).
-function _bootCatalog(){
+// E11: poblar ITEMS desde la API antes del arranque original.
+async function _bootCatalog(){
   if (window.__LS_BOOTED) return;
   window.__LS_BOOTED = true;
+  try {
+    await catalogoInicial;
+    const anteriores = cart.length;
+    cart = prendasCarrito().map(p => p.id);
+    guardarCarrito();
+    if (cart.length !== anteriores) avisoCarrito("Quitamos del carrito las prendas que ya no están disponibles.");
+  } catch (_) {
+    catalogoEstado = "error";
+    avisoCarrito(CATALOGO_ERROR);
+  }
   init();
+  actualizarConteos();
+  iniciarRuta();
 }
 
 // Arranque temprano del carrusel: en cuanto el DOM esté listo, no esperamos
 // la intro. La sección está debajo del fold y no compite con la animación
 // inicial — solo asegura que cuando el usuario scrollee, ya está moviéndose.
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", _bootCarouselEarly);
-} else {
-  _bootCarouselEarly();
-}
+// E11: pedir las fichas durante la intro antes de construir el carrusel y el catálogo.
+const catalogoInicial = cargarCatalogo().then(catalogo => {
+  ITEMS = catalogo;
+  catalogoEstado = "listo";
+});
+catalogoInicial.then(_bootCarouselEarly, _bootCarouselEarly);
 if (window.__LS_REVEALED) {
   // La intro ya terminó antes de que cargaran estos JS → armar ya mismo.
   _bootCatalog();
@@ -802,4 +1051,6 @@ if (window.__LS_REVEALED) {
   window.__LS_ON_REVEAL = _bootCatalog;
 }
 // Salvaguarda: si por alguna razón el reveal no lo disparó, armar en load.
-window.addEventListener("load", () => setTimeout(_bootCatalog, 50));
+window.addEventListener("load", () => {
+  if (window.__LS_REVEALED) setTimeout(_bootCatalog, 50);
+});

@@ -41,7 +41,15 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Oswald:wght@500;700&family=Anton&family=Archivo+Black&family=Barlow+Condensed:wght@700;800;900&family=Archivo:wght@700;800;900&family=Marcellus&family=Instrument+Serif:ital@0;1&family=Archivo+Narrow:wght@400;500;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=31">
+<link rel="stylesheet" href="styles.css?v=32">
+<!-- // E11: seleccionar la intro sin alterar el CSS original. -->
+<meta name="loyal-api" content="https://loyal-sistema-production.up.railway.app/api/">
+<script>
+const INTRO = "nueva";
+if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior");
+</script>
+<style>html:not(.intro-anterior) #intro { display:none }</style>
+<link rel="stylesheet" href="intro.css?v=2">
 </head>
 <body>
 
@@ -54,6 +62,26 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
     <span class="i-tag-word i-w2">Bolivia</span>
   </div>
 </div>
+
+<!-- // E11: conservar la intro original y montar la de Claude Design cuando corresponda. -->
+<template id="intro-nueva-marcado">
+<div id="intro-nueva" hidden aria-hidden="true">
+  <div class="i-light i-l1"></div>
+  <div class="i-light i-l2"></div>
+  <div class="i-light i-l3"></div>
+  <div class="i-light i-l4"></div>
+  <div class="i-light i-l5"></div>
+  <div class="i-center-dark"></div>
+
+  <img class="i-logo" src="assets/logo-intro-transparent.png" alt="Loyal Studios">
+
+  <div class="i-tagline">
+    <span class="i-tag-word i-w1">STREETWEAR</span>
+    <span class="i-tag-word i-w2">Bolivia</span>
+  </div>
+</div>
+</template>
+<script src="intro.js?v=2"></script>
 
 <!-- INTRO REVEAL — inline para ejecutar inmediatamente, sin esperar JS externos -->
 <script>
@@ -83,6 +111,17 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
     }
   }
   window.__LS_REVEAL = reveal;
+
+  // E11: compartir el reveal y omitir la intro al abrir un enlace de pieza.
+  var directa = new URLSearchParams(location.search).has('pieza');
+  if (INTRO !== "anterior" || directa) {
+    if (directa && introEl) introEl.style.display = 'none';
+    Promise.all([
+      window.introTerminada,
+      new Promise(function(resolve){ document.addEventListener('DOMContentLoaded', resolve, { once:true }); })
+    ]).then(reveal);
+    return;
+  }
 
   // Reveal a tiempo fijo de reloj desde el inicio de carga,
   // independiente de cuánto tarden los JS externos en el celular.
@@ -329,7 +368,9 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
 
 <!-- ═══ PAGE: DETAIL ═══ -->
 <main class="page" id="page-detail">
-  <div class="detail">
+  <!-- // E11: estado visible de los enlaces directos y las piezas retiradas. -->
+  <p class="empty" id="d-status" role="status" hidden></p>
+  <div class="detail" id="d-content">
     <div class="d-gallery">
       <div class="d-main-wrap">
         <img id="d-main" class="d-main-img" alt="" onclick="openLightbox()" onerror="retryImg(this)">
@@ -374,6 +415,8 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
         <span>Agregar al carrito</span>
       </button>
 
+      <!-- // E11: respuesta de la verificación previa a WhatsApp. -->
+      <p id="d-compra-status" role="status" hidden></p>
       <div class="d-feats">
         <div class="d-feat">
           <div class="d-feat-icon">🇧🇴</div>
@@ -447,6 +490,13 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
       </div>
     </footer>
   </div>
+  <!-- // E11: sugerencias con las tarjetas del catálogo. -->
+    <section class="catalog-wrap" id="d-related" aria-labelledby="d-related-title" hidden>
+      <div class="cat-head">
+        <h2 class="cat-h" id="d-related-title">También te puede gustar</h2>
+      </div>
+      <div class="grid" id="d-related-grid"></div>
+    </section>
 </main>
 
 <!-- LIGHTBOX -->
@@ -477,6 +527,8 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
       <p>Sin productos aún</p>
     </div>
   </div>
+  <!-- // E11: disponibilidad y errores del pedido visibles en el carrito. -->
+  <p id="cart-status" role="status" hidden></p>
   <div class="cart-footer-bar" id="cart-footer-bar" style="display:none">
     <div class="cart-total-row">
       <span class="cart-total-label">Total</span>
@@ -491,7 +543,8 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
 
 </div><!-- /#site -->
 
-<script src="data.js?v=16" defer></script>
-<script src="app.js?v=24" defer></script>
+<!-- // E11: cargar el adaptador del inventario antes del arranque original. -->
+<script src="data.js?v=12-publicada" defer></script>
+<script src="app.js?v=12-publicada" defer></script>
 </body>
 </html>
