@@ -41,7 +41,7 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Oswald:wght@500;700&family=Anton&family=Archivo+Black&family=Barlow+Condensed:wght@700;800;900&family=Archivo:wght@700;800;900&family=Marcellus&family=Instrument+Serif:ital@0;1&family=Archivo+Narrow:wght@400;500;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=32">
+<link rel="stylesheet" href="styles.css?v=33">
 <!-- // E11: seleccionar la intro sin alterar el CSS original. -->
 <meta name="loyal-api" content="https://loyal-sistema-production.up.railway.app/api/">
 <script>
@@ -464,6 +464,13 @@ if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior
     </div>
   </div>
 
+  <!-- // E20: sugerencias antes del pie de página. -->
+    <section class="catalog-wrap" id="d-related" aria-labelledby="d-related-title" hidden>
+      <div class="cat-head">
+        <h2 class="cat-h" id="d-related-title">También te puede gustar</h2>
+      </div>
+      <div class="grid" id="d-related-grid"></div>
+    </section>
   <div class="detail-footer-wrap">
     <footer>
       <div class="footer-mark">LOYAL <em>STUDIOS</em>™</div>
@@ -490,13 +497,6 @@ if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior
       </div>
     </footer>
   </div>
-  <!-- // E11: sugerencias con las tarjetas del catálogo. -->
-    <section class="catalog-wrap" id="d-related" aria-labelledby="d-related-title" hidden>
-      <div class="cat-head">
-        <h2 class="cat-h" id="d-related-title">También te puede gustar</h2>
-      </div>
-      <div class="grid" id="d-related-grid"></div>
-    </section>
 </main>
 
 <!-- LIGHTBOX -->
