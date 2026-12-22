@@ -41,7 +41,7 @@ var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Oswald:wght@500;700&family=Anton&family=Archivo+Black&family=Barlow+Condensed:wght@700;800;900&family=Archivo:wght@700;800;900&family=Marcellus&family=Instrument+Serif:ital@0;1&family=Archivo+Narrow:wght@400;500;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=33">
+<link rel="stylesheet" href="styles.css?v=34-e28">
 <!-- // E11: seleccionar la intro sin alterar el CSS original. -->
 <meta name="loyal-api" content="https://loyal-sistema-production.up.railway.app/api/">
 <script>
@@ -210,7 +210,7 @@ if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior
     <div class="section-head reveal">
       <div>
         <div class="section-eyebrow">02 · COMUNIDAD</div>
-        <h2 class="section-title">Mantenete <em>cerca</em></h2>
+        <h2 class="section-title titulo-comunidad">Conectá <em>con Loyal</em></h2>
       </div>
     </div>
     <div class="social-grid">
@@ -305,6 +305,8 @@ if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior
       <button class="ftab on" data-g="all" onclick="setG('all',this)">Todo</button>
       <button class="ftab" data-g="hombre" onclick="setG('hombre',this)">Hombre</button>
       <button class="ftab" data-g="mujer" onclick="setG('mujer',this)">Mujer</button>
+      <button class="ftab" data-g="kids" onclick="setG('kids',this)">Kids</button>
+      <button class="ftab ftab-set" data-g="conjuntos" onclick="setG('conjuntos',this)">Conjuntos ✦</button>
       <button class="ftab ftab-sold" data-b="sold" onclick="setB('sold',this)">SOLD OUT 🔴</button>
       <span class="fsep"></span>
       <button class="ftab on" data-b="all" onclick="setB('all',this)">Todas</button>
@@ -325,7 +327,16 @@ if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior
   <section class="catalog-wrap" id="catalog">
     <div class="cat-head">
       <h2 class="cat-h">Colección</h2>
-      <div class="cat-count" id="cat-count">— piezas</div>
+      <div class="cat-tools">
+        <div class="talla-control" id="talla-control">
+          <button type="button" class="talla-btn" id="talla-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="talla-panel" onclick="abrirFiltroTalla()">
+            <span class="talla-k">Talla</span><span class="talla-v" id="talla-valor">Todas</span><span class="talla-chev" aria-hidden="true"></span>
+          </button>
+          <div class="talla-panel" id="talla-panel" role="listbox" aria-label="Filtrar por talla"></div>
+          <select id="talla-filtro" class="talla-nativo" aria-hidden="true" tabindex="-1" onchange="setT(this.value)"><option value="all">Todas las tallas</option></select>
+        </div>
+        <div class="cat-count" id="cat-count">— piezas</div>
+      </div>
     </div>
     <div class="dp-banner" id="dp-banner">
       <span class="dp-banner-icon">✦</span>
@@ -544,7 +555,7 @@ if (INTRO === "anterior") document.documentElement.classList.add("intro-anterior
 </div><!-- /#site -->
 
 <!-- // E11: cargar el adaptador del inventario antes del arranque original. -->
-<script src="data.js?v=12-publicada" defer></script>
-<script src="app.js?v=12-publicada" defer></script>
+<script src="data.js?v=14-e28" defer></script>
+<script src="app.js?v=14-e28" defer></script>
 </body>
 </html>

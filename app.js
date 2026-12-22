@@ -1,7 +1,7 @@
 /* ═══ LOYAL STUDIOS — APP ═══ */
 
 // State
-let fB = "all", fG = "all";
+let fB = "all", fG = "all", fT = "all";
 let cur = null, curImg = 0, curSize = null;
 // E11: conservar el carrito de E8 por identificador y tomar precios del inventario.
 const $ = id => document.getElementById(id);
@@ -71,7 +71,7 @@ function posicionCatalogo(ancla) {
     : [...document.querySelectorAll("#grid .card-link")].find(a => a.parentElement.getBoundingClientRect().bottom > 0);
   const caja = tarjeta?.parentElement.getBoundingClientRect();
   const id = tarjeta?.getAttribute("href").split("=")[1];
-  return { y: window.scrollY, fG, fB, ancla: id ?? null, desfase: caja ? caja.top : 0 };
+  return { y: bloqueoY ?? window.scrollY, fG, fB, fT, ancla: id ?? null, desfase: caja ? caja.top : 0 };
 }
 
 function openDetail(id) {
@@ -103,8 +103,8 @@ async function aplicarRuta() {
   showPage("home");
   const posicion = history.state?.catalogo;
   if (!posicion) return;
-  if (fG !== posicion.fG || fB !== posicion.fB) {
-    ({ fG, fB } = posicion);
+  if (fG !== posicion.fG || fB !== posicion.fB || fT !== (posicion.fT || "all")) {
+    ({ fG, fB, fT = "all" } = posicion);
     document.querySelectorAll("[data-g]").forEach(b => b.classList.toggle("on", b.dataset.g === fG));
     document.querySelectorAll("[data-b]").forEach(b => b.classList.toggle("on", b.dataset.b === fB));
     render();
@@ -142,7 +142,7 @@ function iniciarRuta() {
     const portada = new URL(url);
     portada.searchParams.delete("pieza");
     portada.searchParams.delete("vista");
-    const catalogo = { y: 0, fG, fB };
+    const catalogo = { y: 0, fG, fB, fT };
     history.replaceState({ catalogo }, "", portada);
     history.pushState({ catalogo, fichas: 1 }, "", url);
   }
@@ -155,6 +155,27 @@ function iniciarRuta() {
   aplicarRuta();
 }
 
+// E27 — causa del bloqueo en iPhone: la ficha es una capa fija con su propio scroll, pero el catálogo de atrás
+// seguía siendo desplazable. Tras varias aperturas, Safari dejaba de reconocer la capa como zona de scroll y mandaba
+// el gesto al catálogo (abrir y cerrar el visor recomponía las capas y lo «arreglaba» un rato). Ahora, mientras la
+// ficha está abierta, el documento de fondo queda fijo en su sitio y el único scroll posible es el de la ficha; al
+// cerrar vuelve exactamente a la misma posición.
+let bloqueoY = null;
+function bloquearFondo() {
+  if (bloqueoY !== null) return;
+  bloqueoY = window.scrollY;
+  Object.assign(document.body.style, { position: "fixed", top: `-${bloqueoY}px`, left: "0", right: "0", width: "100%" });
+  document.documentElement.classList.add("ficha-abierta");
+}
+function soltarFondo() {
+  if (bloqueoY === null) return;
+  const y = bloqueoY;
+  bloqueoY = null;
+  Object.assign(document.body.style, { position: "", top: "", left: "", right: "", width: "" });
+  document.documentElement.classList.remove("ficha-abierta");
+  window.scrollTo({ top: y, behavior: "instant" });
+}
+
 function showPage(name) {
   // ── Arquitectura OVERLAY (arregla el botón "Volver" de raíz) ──
   // El detalle se abre como una CAPA FIJA encima del home. El home NUNCA se
@@ -164,11 +185,13 @@ function showPage(name) {
   // detalle vive dentro del overlay, no en el window.
   const detail = document.getElementById("page-detail");
   if (name === "detail") {
+    bloquearFondo();
     detail.classList.add("active");
     detail.scrollTop = 0;            // el detalle siempre arranca arriba
     document.querySelector(".nav-back").style.display = "flex";
   } else {
     detail.classList.remove("active");   // cerrar overlay; el home sigue intacto
+    soltarFondo();
     document.querySelector(".nav-back").style.display = "none";
   }
 }
@@ -216,6 +239,66 @@ function setB(v, btn) {
   render();
 }
 
+function setT(v) {
+  fT = v;
+  render();
+}
+
+// Sección: género, Kids o Conjuntos (hombre, mujer o niño).
+function enSeccion(p) {
+  return fG === "all" || (fG === "conjuntos" ? p.conjunto : p.genero === fG);
+}
+
+// La talla del filtro es la que de verdad queda: el calce real si está registrado; si no, la etiqueta.
+// Las tallas de niño solo cuentan dentro de Kids, para que nadie confunda una M de niño con una de adulto.
+function tieneTalla(p, talla) {
+  return (p.genero !== "kids" || fG === "kids") &&
+    p.variantes.some(v => tallasDe(v.efectiva || v.talla).includes(talla));
+}
+
+function filtroTallas(prendas, oculto) {
+  const control = $("talla-filtro");
+  if (!control) return;
+  control.closest(".talla-control").hidden = oculto;
+  control.innerHTML = '<option value="all">Todas las tallas</option>' + TALLAS_FILTRO.map(t => {
+    const n = prendas.filter(p => tieneTalla(p, t)).length;
+    return `<option value="${t}"${n || t === fT ? "" : " disabled"}>${t} (${n})</option>`;
+  }).join("");
+  control.value = fT;
+  control.closest(".talla-control").classList.toggle("on", fT !== "all");
+  // E27: el mismo dato, en chips táctiles (el select queda para accesibilidad y como respaldo).
+  const panel = $("talla-panel");
+  if (panel) {
+    const opciones = [["all", "Todas", prendas.length], ...TALLAS_FILTRO.map(t => [t, t, prendas.filter(p => tieneTalla(p, t)).length])];
+    panel.innerHTML = opciones.map(([v, texto, n], i) =>
+      `<button type="button" role="option" class="talla-chip${v === fT ? " sel" : ""}" style="--i:${i}" aria-selected="${v === fT}"` +
+      `${n || v === fT ? "" : " disabled"} onclick="filtrarTalla('${v}',this)"><b>${texto}</b><small>${n}</small></button>`).join("");
+    $("talla-valor").textContent = fT === "all" ? "Todas" : fT;
+  }
+}
+
+function abrirFiltroTalla(abrir) {
+  const caja = $("talla-control");
+  if (!caja) return;
+  const abierto = abrir ?? !caja.classList.contains("abierto");
+  caja.classList.toggle("abierto", abierto);
+  $("talla-btn").setAttribute("aria-expanded", String(abierto));
+}
+
+function filtrarTalla(valor, chip) {
+  document.querySelectorAll(".talla-chip.sel").forEach(c => { c.classList.remove("sel"); c.setAttribute("aria-selected", "false"); });
+  chip.classList.add("sel", "pulso");
+  chip.setAttribute("aria-selected", "true");
+  $("talla-filtro").value = valor;
+  setTimeout(() => { abrirFiltroTalla(false); setT(valor); }, 170);  // se ve la elección antes de cerrar
+}
+
+document.addEventListener("click", e => {
+  const caja = $("talla-control");
+  if (caja?.classList.contains("abierto") && !caja.contains(e.target)) abrirFiltroTalla(false);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") abrirFiltroTalla(false); });
+
 // ═══ RENDER GRID ═══
 function badge(b) {
   if (b === "new")  return '<div class="card-badge b-new">★ Nuevo</div>';
@@ -225,7 +308,8 @@ function badge(b) {
   return "";
 }
 
-function uidOf(p) { return "NK-" + String(p.id).padStart(2, "0"); }
+// E24: el código sale del inventario central, igual que en el Manager y el vendedor.
+function uidOf(p) { return p.codigo; }
 
 // Porcentaje de descuento (0 si no hay precio_antes válido)
 function priceNum(s) { return parseInt(String(s).replace(/[^0-9]/g, ""), 10) || 0; }
@@ -252,9 +336,12 @@ function retryImg(img) {
 // La grilla usa una miniatura liviana (-thumb) para que cargue rápido en
 // datos móviles. Si esa miniatura no existe (prenda cargada sin generarla),
 // caemos a la foto completa antes de entrar al reintento genérico.
-function thumbOf(src) { return src.replace(/\.webp$/i, "-thumb.webp"); }
+function thumbOf(src) {
+  // E27: la grilla usa la miniatura de 720 px; la ficha y el visor siguen con la foto completa.
+  return /\/api\/fotos\/[a-f0-9]{64}\.jpg$/.test(src) ? src + "?mini=1" : src.replace(/\.webp$/i, "-thumb.webp");
+}
 function cardImgFallback(img, fullSrc) {
-  if (img.src.split("?")[0] !== fullSrc) { img.src = fullSrc; return; }
+  if (!img.dataset.completa) { img.dataset.completa = "1"; img.src = fullSrc; return; }
   retryImg(img);
 }
 
@@ -293,16 +380,17 @@ function cardHTML(p, i) {
 
 function render() {
   const isSold = fB === "sold";
-  const list = isSold
-    ? ITEMS.filter(p => p.stock === false && (fG === "all" || p.genero === fG))
+  const enVista = isSold
+    ? ITEMS.filter(p => p.stock === false && enSeccion(p))
     : ITEMS.filter(p =>
-        p.stock !== false &&
-        (fG === "all" || p.genero === fG) &&
+        p.stock !== false && enSeccion(p) &&
         (fB === "all" || p.marca_id === fB)
       );
+  filtroTallas(enVista, isSold);
+  const list = isSold || fT === "all" ? enVista : enVista.filter(p => tieneTalla(p, fT));
   // Más nuevo primero: el NK más alto encabeza la grilla. Las prendas recién
   // subidas tienen id más grande, así suben solas al tope sin reordenar a mano.
-  list.sort((a, b) => b.id - a.id);
+  list.sort((a, b) => numeroDe(b) - numeroDe(a) || b.id - a.id);
   const grid = document.getElementById("grid");
   document.getElementById("cat-count").textContent =
     `${list.length} ${list.length === 1 ? "pieza" : "piezas"}`;
@@ -344,21 +432,21 @@ async function cargarDetalle(id, solicitud) {
     if (solicitud !== ruta) return;
     if (!respuesta || [404, 410, 422].includes(respuesta.status)) {
       estado.textContent = "Esta prenda ya no está disponible";
-      if (ITEMS.some(p => String(p.id) === id)) {
-        actualizarDisponibles(ITEMS.filter(p => String(p.id) !== id));
+      if (ITEMS.some(p => p.unidades.some(u => String(u.id) === id))) {
+        actualizarDisponibles(agruparUnidades(ITEMS.flatMap(p => p.unidades).filter(u => String(u.id) !== id)));
       }
       const vigentes = await cargarCatalogo().catch(() => null);
       if (solicitud === ruta && vigentes) {
         actualizarDisponibles(vigentes);
-        recomendaciones(vigentes.filter(p => p.stock && String(p.id) !== id).slice(0, 4));
+        recomendaciones(vigentes.filter(p => p.stock).slice(0, 4));
       }
       return;
     }
     if (!respuesta.ok) throw new Error("Ficha no disponible");
     const ficha = await respuesta.json();
     if (solicitud !== ruta) return;
-    renderDetalle(fichaWeb(ficha));
-    recomendaciones(ficha.recomendaciones.map(fichaWeb));
+    renderDetalle(agruparUnidades((ficha.unidades || [ficha]).map(fichaWeb))[0]);
+    recomendaciones(agruparUnidades(ficha.recomendaciones.map(fichaWeb)));
     piezaMostrada = id;
     estado.hidden = true;
     $("d-content").style.display = "";
@@ -448,8 +536,9 @@ function renderDetalle(pieza) {
 
   // Sizes
   const sz = document.getElementById("d-sizes");
-  sz.innerHTML = cur.tallas.map((t, i) =>
-    `<button class="d-sz" onclick="pickSize(cur.tallas[${i}],this)">${html(t)}</button>`
+  sz.innerHTML = cur.variantes.map((v, i) =>
+    `<button class="d-sz" onclick="pickSize(cur.variantes[${i}],this)">${html(v.rotulo || v.talla)}${
+      calce(v) && !v.dichoCalce ? `<small> · calza ${html(calce(v))}</small>` : ""}</button>`
   ).join("");
 
   // Buy button
@@ -486,21 +575,29 @@ function pickSize(t, btn) {
 // E11: conservar el efecto de talla y de agregado con un carrito por pieza.
 function elegirTalla() {
   if (!cur?.stock) return false;
-  if (curSize || !cur.tallas.length) return true;
+  if (curSize || !cur.variantes.length) return true;
   const sz = $("d-sizes");
   sz.style.animation = "shakeX .4s";
   setTimeout(() => sz.style.animation = "", 400);
   return false;
 }
 
+// La unidad física de la talla elegida; con varias iguales, la primera que no esté ya en el carrito.
+function unidadElegida() {
+  const ids = curSize ? curSize.ids : [cur.id];
+  return ids.find(id => !cart.includes(id)) ?? ids[0];
+}
+
 function addToCart() {
-  if (!cur?.stock || cart.includes(cur.id) || !elegirTalla()) return;
+  if (!cur?.stock || !elegirTalla()) return;
+  const unidad = unidadElegida();
+  if (cart.includes(unidad)) return;
   if (cart.length >= 30) {
     openCart();
     avisoCarrito("Podés pedir hasta 30 prendas a la vez.");
     return;
   }
-  cart.push(cur.id);
+  cart.push(unidad);
   guardarCarrito();
 
   if (typeof fbq === "function") {
@@ -550,7 +647,7 @@ function closeCart() {
 
 // E11: reutilizar la verificación de E8 y exigir el pedido registrado antes de WhatsApp.
 function prendasCarrito(ids = cart) {
-  const disponibles = new Map(ITEMS.filter(p => p.stock).map(p => [p.id, p]));
+  const disponibles = new Map(ITEMS.filter(p => p.stock).flatMap(p => p.unidades).map(u => [u.id, u]));
   return ids.map(id => disponibles.get(id)).filter(Boolean);
 }
 
@@ -593,15 +690,31 @@ function removeFromCart(id) {
 }
 
 function buyWA() {
-  if (elegirTalla()) enviarWhatsApp([cur.id], $("d-compra-status"));
+  if (elegirTalla()) enviarWhatsApp([curSize ? curSize.ids[0] : cur.id], $("d-compra-status"));
 }
 
 function cartCheckoutWA() {
   enviarWhatsApp([...cart]);
 }
 
+// Otra persona se llevó esa unidad: si queda una igual (misma talla, detalles y precio), se usa esa.
+function unidadesVigentes(ids, antes) {
+  const ahora = ITEMS.filter(p => p.stock).flatMap(p => p.unidades);
+  const clave = u => [u.codigo, u.genero, u.talla, u.efectiva, u.costoCarrito, ...u.notas].join("|");
+  const usados = new Set(ids);
+  return ids.map(id => {
+    if (ahora.some(u => u.id === id)) return id;
+    const previa = antes.find(u => u.id === id);
+    const igual = previa?.codigo && ahora.find(u => !usados.has(u.id) && clave(u) === clave(previa));
+    if (igual) usados.add(igual.id);
+    return igual ? igual.id : id;
+  });
+}
+
 function actualizarDisponibles(catalogo) {
+  const antes = ITEMS.filter(p => p.stock).flatMap(p => p.unidades);
   ITEMS = catalogo;
+  cart = unidadesVigentes(cart, antes);
   catalogoEstado = "listo";
   actualizarConteos();
   const anteriores = cart.length;
@@ -622,8 +735,10 @@ async function enviarWhatsApp(ids, estado = $("cart-status")) {
   boton.disabled = true;
   informar("Verificando disponibilidad…");
   try {
+    const previas = ITEMS.filter(p => p.stock).flatMap(p => p.unidades);
     const antes = new Map(prendasCarrito(ids).map(p => [p.id, p.costoCarrito]));
     actualizarDisponibles(await cargarCatalogo());
+    ids = unidadesVigentes(ids, previas);
     const prendas = prendasCarrito(ids);
     if (prendas.length !== ids.length) {
       informar("Hay prendas que ya no están disponibles. Revisá tu selección.");
@@ -653,7 +768,7 @@ async function enviarWhatsApp(ids, estado = $("cart-status")) {
       return;
     }
     const lineas = prendas.map(p =>
-      `• #${p.id} — ${p.nombre} (Talla ${p.talla}) — ${bolivianos(p.costoCarrito)}`).join("\n");
+      `• ${p.codigo} — ${p.nombre} (Talla ${p.talla}) — ${bolivianos(p.costoCarrito)}`).join("\n");
     const mensaje = `Hola ${TIENDA}, quiero pedir con el código ${codigo}:\n\n${lineas}\n\nTotal: ${bolivianos(total)}`;
     const contents = prendas.map(p => ({ id: String(p.id), quantity: 1 }));
     if (typeof fbq === "function") {
@@ -677,30 +792,123 @@ async function enviarWhatsApp(ids, estado = $("cart-status")) {
 }
 
 // ═══ LIGHTBOX ═══
+// E27: visor con zoom propio. El zoom de la página entera dentro de la ficha (capas fijas, desenfoques y fotos de
+// 1800 px) podía agotar la memoria de Safari y recargar la página. Ahora el visor captura los gestos (touch-action:
+// none): pellizcar amplía la foto (1×–4×) hacia los dedos, con un dedo se recorre la foto ampliada, doble toque
+// alterna 1× y 2,5×, deslizar cambia de foto y deslizar hacia abajo cierra. Cerrar devuelve a la misma ficha.
+const visor = { s: 1, x: 0, y: 0, punteros: new Map(), inicio: null, toque: 0 };
+function visorImg() { return document.getElementById("lightbox-img"); }
+function pintarVisor(animado) {
+  const img = visorImg();
+  img.style.transition = animado ? "transform .25s cubic-bezier(.2,.8,.2,1)" : "none";
+  img.style.transform = `translate3d(${visor.x}px,${visor.y}px,0) scale(${visor.s})`;
+  document.getElementById("gallery-lightbox").classList.toggle("ampliado", visor.s > 1.01);
+}
+function limitesVisor() {
+  const img = visorImg();
+  const ancho = img.offsetWidth * visor.s, alto = img.offsetHeight * visor.s;
+  const mx = Math.max(0, (ancho - window.innerWidth) / 2), my = Math.max(0, (alto - window.innerHeight) / 2);
+  visor.x = Math.min(mx, Math.max(-mx, visor.x));
+  visor.y = Math.min(my, Math.max(-my, visor.y));
+}
+function zoomVisor(escala, cx, cy, animado) {
+  const nueva = Math.min(4, Math.max(1, escala));
+  const ox = cx - window.innerWidth / 2, oy = cy - window.innerHeight / 2;
+  visor.x = ox - (ox - visor.x) * (nueva / visor.s);
+  visor.y = oy - (oy - visor.y) * (nueva / visor.s);
+  visor.s = nueva;
+  if (nueva === 1) visor.x = visor.y = 0;
+  limitesVisor();
+  pintarVisor(animado);
+}
+function mostrarFotoVisor() {
+  visor.s = 1; visor.x = visor.y = 0;
+  visorImg().src = cur.fotos[curImg];
+  pintarVisor(false);
+  document.getElementById("lightbox-counter").textContent = `${curImg + 1} / ${cur.fotos.length}`;
+}
 function openLightbox() {
   if (!cur?.fotos.length) return;
-  const lb = document.getElementById("gallery-lightbox");
-  document.getElementById("lightbox-img").src = cur.fotos[curImg];
-  document.getElementById("lightbox-counter").textContent =
-    `${curImg + 1} / ${cur.fotos.length}`;
-  lb.classList.add("active");
+  mostrarFotoVisor();
+  document.getElementById("gallery-lightbox").classList.add("active");
 }
 function closeLightbox() {
-  document.getElementById("gallery-lightbox").classList.remove("active");
+  const lb = document.getElementById("gallery-lightbox");
+  if (!lb) return;
+  lb.classList.remove("active", "ampliado");
+  visor.punteros.clear();
+  visor.s = 1; visor.x = visor.y = 0;
 }
 function lightboxNav(dir) {
   if (!cur?.fotos.length) return;
   curImg = (curImg + dir + cur.fotos.length) % cur.fotos.length;
   setImg(curImg);
-  document.getElementById("lightbox-img").src = cur.fotos[curImg];
-  document.getElementById("lightbox-counter").textContent =
-    `${curImg + 1} / ${cur.fotos.length}`;
+  mostrarFotoVisor();
 }
+(function gestosVisor() {
+  const lb = document.getElementById("gallery-lightbox");
+  if (!lb) return;
+  const distancia = () => { const [a, b] = [...visor.punteros.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const centro = () => { const [a, b] = [...visor.punteros.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  lb.addEventListener("pointerdown", e => {
+    if (e.target.closest("button")) return;
+    lb.setPointerCapture?.(e.pointerId);
+    visor.punteros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (visor.punteros.size === 2) visor.inicio = { s: visor.s, d: distancia(), x: visor.x, y: visor.y, c: centro() };
+    else visor.inicio = { s: visor.s, px: e.clientX, py: e.clientY, x: visor.x, y: visor.y, t: Date.now() };
+  });
+  lb.addEventListener("pointermove", e => {
+    if (!visor.punteros.has(e.pointerId) || !visor.inicio) return;
+    visor.punteros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (visor.punteros.size === 2 && visor.inicio.d) {
+      const c = centro();
+      visor.s = visor.inicio.s; visor.x = visor.inicio.x + (c.x - visor.inicio.c.x); visor.y = visor.inicio.y + (c.y - visor.inicio.c.y);
+      zoomVisor(visor.inicio.s * distancia() / visor.inicio.d, c.x, c.y, false);
+    } else if (visor.punteros.size === 1 && visor.s > 1.01) {
+      visor.x = visor.inicio.x + e.clientX - visor.inicio.px;
+      visor.y = visor.inicio.y + e.clientY - visor.inicio.py;
+      limitesVisor();
+      pintarVisor(false);
+    } else if (visor.punteros.size === 1) {
+      visor.y = Math.max(0, e.clientY - visor.inicio.py) * 0.6;  // anticipa el cierre al deslizar hacia abajo
+      pintarVisor(false);
+    }
+  });
+  const soltar = e => {
+    if (!visor.punteros.has(e.pointerId)) return;
+    visor.punteros.delete(e.pointerId);
+    const ini = visor.inicio;
+    if (visor.punteros.size === 1) {  // de dos dedos a uno: sigue arrastrando desde aquí
+      const [p] = visor.punteros.values();
+      visor.inicio = { s: visor.s, px: p.x, py: p.y, x: visor.x, y: visor.y, t: Date.now(), pellizco: true };
+      return;
+    }
+    visor.inicio = null;
+    if (!ini || ini.d || ini.pellizco || e.type === "pointercancel") { if (visor.s < 1.05) zoomVisor(1, 0, 0, true); return; }
+    const dx = e.clientX - ini.px, dy = e.clientY - ini.py, rapido = Date.now() - ini.t < 300;
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && rapido) {
+      if (Date.now() - visor.toque < 320) {  // doble toque
+        visor.toque = 0;
+        zoomVisor(visor.s > 1.01 ? 1 : 2.5, e.clientX, e.clientY, true);
+      } else visor.toque = Date.now();
+      if (visor.s <= 1.01) { visor.y = 0; pintarVisor(true); }
+      return;
+    }
+    if (ini.s > 1.01) return;
+    if (dy > 110 && Math.abs(dy) > Math.abs(dx)) { closeLightbox(); return; }
+    visor.y = 0; pintarVisor(true);
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) lightboxNav(dx < 0 ? 1 : -1);
+  };
+  lb.addEventListener("pointerup", soltar);
+  lb.addEventListener("pointercancel", soltar);
+  lb.addEventListener("wheel", e => { e.preventDefault(); zoomVisor(visor.s * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX, e.clientY, false); },
+    { passive: false });
+})();
 
 // ═══ SCROLL — paper transition + reveals ═══
 let ticking = false;
 function onScroll() {
-  if (ticking) return;
+  if (ticking || bloqueoY !== null) return;  // con la ficha abierta el fondo no se mueve
   ticking = true;
   requestAnimationFrame(() => {
     const cat = document.getElementById("catalog");
