@@ -299,6 +299,11 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") abrirFiltroTalla(false); });
 
+// E30: el toque al botón de WhatsApp es un contacto, no una intención de compra ni una venta.
+document.addEventListener("click", e => {
+  if (e.target.closest?.('a[href*="wa.me/"]') && typeof fbq === "function") fbq("track", "Contact");
+});
+
 // ═══ RENDER GRID ═══
 function badge(b) {
   if (b === "new")  return '<div class="card-badge b-new">★ Nuevo</div>';
